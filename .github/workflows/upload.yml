@@ -4,15 +4,20 @@ on:
   push:
     branches:
       # Upstream version branches (0.17.4, 1.0.1) and Canonical series
-      # branches (26.04, 26.10). main does not upload.
+      # branches (26.04, 26.10). main uploads only on manual dispatch.
       - "[0-9]+.[0-9]+.[0-9]+"
       - "[0-9][0-9].[0-9][0-9]"
   workflow_dispatch:
     inputs:
-      branch:
-        description: "Branch name (e.g., 1.0.1 or 26.04)"
+      risk:
+        description: "Risk to publish at (edge, beta, candidate)"
         required: true
-        type: string
+        type: choice
+        options:
+          - edge
+          - beta
+          - candidate
+        default: edge
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
@@ -22,7 +27,7 @@ jobs:
   guard:
     uses: ./.github/workflows/guard.yml
     with:
-      branch: ${{ github.event.inputs.branch || github.ref_name }}
+      branch: ${{ github.ref_name }}
 
   # List every SDK subdirectory to build and upload, excluding the base
   # zephyr-sdk. Also compute the tracks each SDK should be released to.
@@ -32,6 +37,7 @@ jobs:
     outputs:
       dirs: ${{ steps.set.outputs.dirs }}
       tracks: ${{ steps.tracks.outputs.tracks }}
+      risk: ${{ steps.guard-invalid-inputs.outputs.risk }}
     steps:
       - uses: actions/checkout@v6
       - id: set
@@ -42,22 +48,47 @@ jobs:
             | jq -R . | jq -sc . | sed 's/^/dirs=/' >> "$GITHUB_OUTPUT"
 
       # Upstream branches (X.Y.Z) publish to track X.Y.Z, Canonical branches
-      # (NN.MM) to track NN.MM.0.
+      # (YY.MM) to track YY.MM.0.
       - id: tracks
         env:
-          DISPATCH_BRANCH: ${{ github.event.inputs.branch }}
+          DISPATCH_BRANCH: ${{ github.ref_name }}
+          EVENT_TYPE: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          BRANCH="${DISPATCH_BRANCH:-${GITHUB_REF#refs/heads/}}"
+          BRANCH="$DISPATCH_BRANCH"
           if [[ "$BRANCH" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             TRACK="$BRANCH"
           elif [[ "$BRANCH" =~ ^[0-9]{2}\.[0-9]{2}$ ]]; then
             TRACK="$BRANCH.0"
+          elif [[ "$BRANCH" = main && "$EVENT_TYPE" = "workflow_dispatch" ]]; then
+            TRACK=latest
           else
             echo "::error::No track for branch ${BRANCH@Q}" >&2
             exit 1
           fi
           echo "tracks=$(jq -nc --arg t "$TRACK" '[$t]')" >> "$GITHUB_OUTPUT"
+
+      - id: guard-invalid-inputs
+        env:
+          RISK: ${{ github.event.inputs.risk || 'stable' }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RISK" =~ ^(edge|beta|candidate|stable)$ ]]; then
+            echo "::error::Invalid risk: $RISK" >&2
+            exit 1
+          fi
+          if [ "$REF_TYPE" != branch ]; then
+            echo "::error::Run this workflow from a branch, not a $REF_TYPE" >&2
+            exit 1
+          fi
+          # Prevent main branch from publishing to latest/stable.
+          if [ "$REF_NAME" = main ] && [ "$RISK" = stable ]; then
+            echo "::error::main must not publish to latest/stable" >&2
+            exit 1
+          fi
+          echo "risk=$RISK" >> "$GITHUB_OUTPUT"
 
   build-and-upload:
     needs: discover
@@ -70,7 +101,7 @@ jobs:
     with:
       subdirectory: ${{ matrix.dir }}
       platforms: '["amd64"]'
-      risk: stable
+      risk: ${{ needs.discover.outputs.risk }}
       track: ${{ matrix.track }}
     secrets:
       SDKCRAFT_STORE_CREDENTIALS: ${{ secrets.SDKCRAFT_STORE_CREDENTIALS_PROD }}
