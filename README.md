@@ -65,9 +65,9 @@ Branches come in three kinds:
 
 | Branch | Kind | Toolchain source | Store track |
 |---|---|---|---|
-| `main` | latest upstream | the newest released `sdk-ng` tarballs | none (does not upload) |
+| `main` | latest upstream | the newest released `sdk-ng` tarballs | `latest/<risk>` by manual dispatch only (`edge`, `beta`, `candidate`) |
 | `0.16.9`, `0.17.4`, `1.0.1` | upstream (`X.Y.Z`) | `sdk-ng` release tarballs of that version | `<branch>` |
-| `24.04`, `26.04`, `26.10` | Canonical (`NN.MM`) | `~arctic-tern/zephyr-toolchain-<branch>` PPA | `<branch>.0` |
+| `24.04`, `26.04`, `26.10` | Canonical (`YY.MM`) | `~arctic-tern/zephyr-toolchain-<branch>` PPA | `<branch>.0` |
 
 `main` follows the most recent `sdk-ng` release (Renovate keeps it current). When
 a line needs a specific `sdk-ng` version, an upstream branch named after that
@@ -159,13 +159,16 @@ workflow changes** — the `zephyr-sdk` base SDK is the only directory excluded.
   changed and runs `sdkcraft pack` (plus `sdkcraft test`) for each of them as a
   build matrix. Shared changes (CI or `renovate.json`) rebuild every SDK.
 - [`upload.yml`](.github/workflows/upload.yml) — on a push to an upstream
-  (`X.Y.Z`) or Canonical (`NN.MM`) branch (or a manual `workflow_dispatch`),
+  (`X.Y.Z`) or Canonical (`YY.MM`) branch (or a manual `workflow_dispatch`),
   runs the guard, then builds and uploads **every** SDK. It fans out over the
   directories and calls the shared
   [`canonical/sdkcraft-actions`](https://github.com/canonical/sdkcraft-actions)
   `upload.yml` reusable workflow with a per-directory `subdirectory` input,
-  releasing each SDK to the `<branch>/stable` (upstream) or
-  `<branch>.0/stable` (Canonical) track. `main` does not upload.
+  releasing each SDK to the track named after the branch it runs from:
+  `<branch>` (upstream) or `<branch>.0` (Canonical). A push publishes at
+  `stable`. A manual run from the Actions tab picks a risk (`edge`, `beta` or
+  `candidate`) instead. `main` never uploads on push; run the workflow
+  manually from `main` to release every SDK to `latest/<risk>`.
 - [`renovate.yml`](.github/workflows/renovate.yml) /
   [`renovate-check.yml`](.github/workflows/renovate-check.yml) — run Renovate
   and validate the root `renovate.json`.
