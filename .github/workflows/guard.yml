@@ -1,0 +1,37 @@
+# Source guard: upstream branches and main must not reference the PPA,
+# Canonical branches must reference only their own PPA.
+name: Source guard
+
+on:
+  workflow_call:
+    inputs:
+      branch:
+        description: Branch the change lands on (e.g. 1.0.1, 26.04, main)
+        required: true
+        type: string
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Check the toolchain sources
+        env:
+          BRANCH: ${{ inputs.branch }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+
+          if [[ "$BRANCH" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || "$BRANCH" == "main" ]]; then
+            # upstream (and main, which follows the latest upstream): tarballs only
+            if git grep -nE 'launchpad\.net|arctic-tern' -- '*/sdkcraft.yaml' '*/hooks/*' '*/*.sh'; then
+              fail "$BRANCH references the PPA (lines above)"
+            fi
+          elif [[ "$BRANCH" =~ ^[0-9]{2}\.[0-9]{2}$ ]]; then
+            found="$(git grep -hoE 'zephyr-toolchain-[0-9]{2}\.[0-9]{2}' -- '*/sdkcraft.yaml' | sort -u || true)"
+            [ -n "$found" ] || fail "$BRANCH references no PPA"
+            [ "$found" = "zephyr-toolchain-$BRANCH" ] || fail "$BRANCH must reference only zephyr-toolchain-$BRANCH, found: $(tr '\n' ' ' <<<"$found")"
+          else
+            fail "unknown branch name: ${BRANCH@Q}"
+          fi
+          echo "source guard ok for $BRANCH"

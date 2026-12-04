@@ -38,6 +38,7 @@
     }
   ],
   "baseBranchPatterns": [
+    "main",
     "0.16.*",
     "0.17.*",
     "1.0.*"
