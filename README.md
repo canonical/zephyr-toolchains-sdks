@@ -62,17 +62,88 @@ are the per-architecture toolchains:
 
 ## Versioning and branches
 
-All SDKs in this repo track the same upstream `sdk-ng` release, so they share a
-single set of **version branches**:
+Branches come in three kinds:
 
-- `main` — development branch. `sdkcraft.yaml` versions here are placeholders.
-- `0.17.*`, `1.0.*`, … — one branch per released `sdk-ng` line (for example
-  `0.16.9`, `0.17.4`, `1.0.1`). The `sdkcraft.yaml` on these branches
-  pin the exact `sdk-ng` version that every toolchain is built from.
+| Branch | Kind | Toolchain source | Store track |
+|---|---|---|---|
+| `main` | latest upstream | the newest released `sdk-ng` tarballs | `latest/<risk>` by manual dispatch only (`edge`, `beta`, `candidate`) |
+| `0.16.9`, `0.17.4`, `1.0.1` | upstream (`X.Y.Z`) | `sdk-ng` release tarballs of that version | `<branch>` |
+| `24.04`, `26.04`, `26.10` | Canonical (`YY.MM`) | `~arctic-tern/zephyr-toolchain-<branch>` PPA | `<branch>.0` |
 
-Renovate opens a single, grouped pull request per version branch that bumps
-**every** SDK to the matching `sdk-ng` release (see below). Merging that PR into
-a version branch triggers a build-and-upload of every SDK.
+`main` follows the most recent `sdk-ng` release (Renovate keeps it current). When
+a line needs a specific `sdk-ng` version, an upstream branch named after that
+version is cut from `main` and stays pinned to it.
+
+A Canonical branch is cut from the upstream branch of the `sdk-ng` version it
+uses and contains it as an ancestor (`0.16.9` in `24.04`, `1.0.1` in `26.04` and
+`26.10`). What it adds on top is the PPA source. Upstream changes
+reach a Canonical line by merge. Canonical lines do not depend on each other, so
+a newer `sdk-ng` version can go to one line only. History is never rewritten.
+
+Every SDK on a branch shares one `version:`: the upstream `sdk-ng` version. On a
+Canonical branch it is the upstream version the PPA package was built from,
+because the build looks the package up with `startswith(version + "-")`.
+
+The [`guard.yml`](.github/workflows/guard.yml) workflow runs in `build.yml` on
+every pull request and in `upload.yml` before any upload. It fails when an
+upstream branch or `main` mentions `launchpad.net` or `arctic-tern` in an
+`sdkcraft.yaml`, hook or shell script, when a Canonical branch mentions any PPA
+other than its own, and on any other branch name.
+
+### Layout differs by `sdk-ng` major version
+
+| | `0.x` (`0.16.9`, `0.17.4`) | `1.x` (`1.0.1`, `main`) |
+| --- | --- | --- |
+| Toolchain asset | `toolchain_linux-x86_64_<triple>.tar.xz` | `toolchain_gnu_linux-x86_64_<triple>.tar.xz` |
+| Mount point in `zephyr-sdk-ng` | `$SDK/zephyr-sdk/<triple>` | `$SDK/zephyr-sdk/gnu/<triple>` |
+| `zephyr-nios2-sdk` | present | removed (no upstream asset) |
+
+Because of this, merging one version branch into another conflicts in every SDK.
+Use the cherry-pick procedure below to carry a change across versions.
+
+### Working with branches
+
+Merge pull requests that link or forward-port Canonical branches with a **merge
+commit**. A squash or rebase creates a new commit and breaks the ancestry.
+
+**Linking a new Canonical branch (one time).** Cut the branch from the existing
+PPA-based tree, then record the upstream branch with
+`git merge -s ours <upstream>`. A normal merge would fast-forward and replace the
+PPA content with upstream content. Check afterwards that
+`git diff <old tip> HEAD -- '*/sdkcraft.yaml'` is empty.
+
+**Forward-porting an upstream change into a Canonical branch.**
+
+```bash
+git switch -c forward-port/1.0.1-into-26.04 origin/26.04
+git merge --no-ff origin/1.0.1
+```
+
+If the toolchain source block conflicts, keep the Canonical (PPA) side. If the
+upstream change bumps `version:`, wait until the PPA has published that version.
+Open the pull request against `26.04`.
+
+**Changes that apply to every version** (for example a new `build-base`). Open a
+pull request against `main` and squash-merge it, then cherry-pick the resulting
+commit onto each branch that needs it and open one pull request per branch:
+
+```bash
+sha=<squash commit on main>
+for b in 1.0.1 0.17.4 0.16.9 24.04 26.04 26.10; do
+  git switch -c "port/$b" "origin/$b" \
+    && git cherry-pick -x "$sha" \
+    && git push origin "port/$b" \
+    || { echo "resolve $b by hand"; break; }
+  git switch -
+done
+```
+
+A conflict usually means a version-specific difference (see the layout table).
+Resolve it on that branch before continuing with the next one.
+
+Renovate runs on `main` and on the upstream branches, not on Canonical branches.
+It opens one grouped pull request per branch that bumps every SDK to the matching
+`sdk-ng` release.
 
 ---
 
@@ -82,16 +153,23 @@ The workflows in [`.github/workflows`](.github/workflows) discover the SDK
 directories dynamically, so **adding or removing a toolchain requires no
 workflow changes** — the `zephyr-sdk` base SDK is the only directory excluded.
 
+- [`guard.yml`](.github/workflows/guard.yml) — the source guard described
+  above; called by `build.yml` and `upload.yml`.
 - [`build.yml`](.github/workflows/build.yml) — on a pull request against a
-  version branch, discovers the SDK directories that changed and runs
-  `sdkcraft pack` (plus `sdkcraft test`) for each of them as a build matrix.
-  Shared changes (CI or `renovate.json`) rebuild every SDK.
-- [`upload.yml`](.github/workflows/upload.yml) — on a push to a version branch
-  (or a manual `workflow_dispatch`), builds and uploads **every** SDK. It fans
-  out over the directories and calls the shared
+  branch listed above, runs the guard, discovers the SDK directories that
+  changed and runs `sdkcraft pack` (plus `sdkcraft test`) for each of them as a
+  build matrix. Shared changes (CI or `renovate.json`) rebuild every SDK.
+- [`upload.yml`](.github/workflows/upload.yml) — on a push to an upstream
+  (`X.Y.Z`) or Canonical (`YY.MM`) branch (or a manual `workflow_dispatch`),
+  runs the guard, then builds and uploads **every** SDK. It fans out over the
+  directories and calls the shared
   [`canonical/sdkcraft-actions`](https://github.com/canonical/sdkcraft-actions)
   `upload.yml` reusable workflow with a per-directory `subdirectory` input,
-  releasing each SDK to the `<branch>/stable` store track.
+  releasing each SDK to the track named after the branch it runs from:
+  `<branch>` (upstream) or `<branch>.0` (Canonical). A push publishes at
+  `stable`. A manual run from the Actions tab picks a risk (`edge`, `beta` or
+  `candidate`) instead. `main` never uploads on push; run the workflow
+  manually from `main` to release every SDK to `latest/<risk>`.
 - [`renovate.yml`](.github/workflows/renovate.yml) /
   [`renovate-check.yml`](.github/workflows/renovate-check.yml) — run Renovate
   and validate the root `renovate.json`.
@@ -104,8 +182,9 @@ A single [`renovate.json`](renovate.json) at the repository root governs the
 whole monorepo. Its custom managers scan in **every** subdirectory
 the inline `version: "…"` field of each `sdkcraft.yaml`,
 resolving each against `zephyrproject-rtos/sdk-ng` GitHub releases. Updates are
-grouped into one pull request per version branch, and `packageRules` constrain
-each base branch to its release line (`0.17.*` → `^0.17.`, `1.0.*` → `^1.0.`, `0.16.*` → `^0.16.`).
+grouped into one pull request per base branch. `main` takes the newest release;
+`packageRules` constrain each upstream branch to its release line
+(`0.17.*` → `^0.17.`, `1.0.*` → `^1.0.`, `0.16.*` → `^0.16.`).
 The base `zephyr-sdk` directory is excluded via `ignorePaths`.
 
 ---
@@ -114,18 +193,23 @@ The base `zephyr-sdk` directory is excluded via `ignorePaths`.
 
 1. Create a new `zephyr-<target>-sdk/` directory containing a `sdkcraft.yaml`
    (with an inline `version:` field), a `README.md`, and a `tests/` directory.
-2. Point the toolchain part at the matching `sdk-ng` release asset, for example:
+2. Point the toolchain part at the matching `sdk-ng` release asset, for example
+   on `main` and the `1.x` branches:
 
    ```yaml
    parts:
      toolchain:
        plugin: dump
-       source: https://github.com/zephyrproject-rtos/sdk-ng/releases/download/v$CRAFT_PROJECT_VERSION/toolchain_linux-x86_64_<target>.tar.xz
+       source: https://github.com/zephyrproject-rtos/sdk-ng/releases/download/v${CRAFT_PROJECT_VERSION}/toolchain_gnu_linux-x86_64_<target>.tar.xz
        source-type: tar
    ```
 
-3. That's it — CI and Renovate pick the directory up automatically on the next
-   run. No workflow or `renovate.json` edits are required.
+   The `0.x` branches use `toolchain_linux-x86_64_<target>.tar.xz` (see
+   [Layout differs by `sdk-ng` major version](#layout-differs-by-sdk-ng-major-version)).
+   Also add the matching plug to `zephyr-sdk-ng/sdkcraft.yaml`.
+
+3. CI and Renovate pick the directory up automatically on the next run. No
+   workflow or `renovate.json` edits are required.
 
 ---
 
@@ -144,9 +228,9 @@ sdks:
   - name: zephyr
     channel: 4.4/stable
   - name: zephyr-sdk-ng
-    channel: 1.0.1/stable
+    channel: 26.04.0/stable
   - name: zephyr-arm
-    channel: 1.0.1/stable
+    channel: 26.04.0/stable
 connections:
   - plug: zephyr:sdk-ng
     slot: zephyr-sdk-ng:sdk-ng

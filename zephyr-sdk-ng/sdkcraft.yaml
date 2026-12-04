@@ -1,6 +1,6 @@
 name: zephyr-sdk-ng
 version: "0.16.9"
-build-base: ubuntu@26.04
+build-base: ubuntu@24.04
 summary: Zephyr SDK NG
 description: |
   This SDK provides the Zephyr RTOS source tree and build tools (west, cmake,
@@ -105,36 +105,12 @@ slots:
 
 parts:
   zephyr-sdk-ng:
-    plugin: nil
-    build-packages:
-      - curl
-      - jq
+    plugin: dump
+    source: https://github.com/zephyrproject-rtos/sdk-ng/releases/download/v${CRAFT_PROJECT_VERSION}/zephyr-sdk-${CRAFT_PROJECT_VERSION}_linux-x86_64_minimal.tar.xz
+    source-type: tar
+    organize:
+      "*": zephyr-sdk/
     override-build: |
-      set -eu
-
-      # Fetch the Zephyr SDK NG base (rtos-zephyr-sdk-ng-common) from the
-      # arctic-tern zephyr-toolchain-24.04 PPA instead of the upstream minimal tarball,
-      # for full control over the SDK contents.
-      PKG="rtos-zephyr-sdk-ng-common"
-      ARCHIVE="https://api.launchpad.net/devel/~arctic-tern/+archive/ubuntu/zephyr-toolchain-24.04"
-
-      # Resolve the published .deb URL for this project version.
-      SELF="$(curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors "${ARCHIVE}?ws.op=getPublishedBinaries&binary_name=${PKG}&exact_match=true&status=Published" \
-        | jq -r --arg v "$CRAFT_PROJECT_VERSION" \
-            '[.entries[] | select(.binary_package_version | startswith($v + "-"))] | sort_by(.binary_package_version) | .[0].self_link' \
-        | head -n1)"
-      [ -n "$SELF" ]
-      DEB_URL="$(curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors "${SELF}?ws.op=binaryFileUrls" | jq -r '.[0]')"
-
-      # Download and extract the .deb without dependency resolution.
-      curl -fSL --retry 5 --retry-delay 3 --retry-all-errors --no-progress-meter -o "${CRAFT_PART_BUILD}/ng-common.deb" "$DEB_URL"
-      dpkg-deb -x "${CRAFT_PART_BUILD}/ng-common.deb" "${CRAFT_PART_BUILD}/extract"
-
-      # The base SDK lives under usr/lib/zephyr-sdk-<version>/; expose its
-      # contents at $SDK/zephyr-sdk/.
-      mkdir -p "${CRAFT_PART_INSTALL}/zephyr-sdk"
-      cp -a "${CRAFT_PART_BUILD}"/extract/usr/lib/zephyr-sdk-*/. "${CRAFT_PART_INSTALL}/zephyr-sdk/"
-
       # Pre-create the toolchain mount points. At runtime, when a toolchain plug
       # (from a separate toolchain SDK) is connected to the toolchain slot, it is
       # mounted at $SDK/zephyr-sdk/<triple>. These empty directories must exist
@@ -169,5 +145,6 @@ parts:
         xtensa-nxp_rt700_hifi4_zephyr-elf \
         xtensa-sample_controller32_zephyr-elf \
         xtensa-sample_controller_zephyr-elf; do
-        mkdir -p "${CRAFT_PART_INSTALL}/zephyr-sdk/${target}"
+        mkdir -p "${target}"
       done
+      craftctl default
