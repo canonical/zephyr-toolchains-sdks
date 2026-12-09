@@ -3,18 +3,26 @@ name: Build SDKs
 on:
   pull_request:
     branches:
-      # Shared version branches: every toolchain moves together per sdk-ng
-      # release (e.g. 0.17.4, 1.0.1).
+      # Upstream version branches (0.17.4, 1.0.1), Canonical series branches
+      # (26.04, 26.10) and main.
       - "[0-9]+.[0-9]+.[0-9]+"
+      - "[0-9][0-9].[0-9][0-9]"
+      - main
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
+  guard:
+    uses: ./.github/workflows/guard.yml
+    with:
+      branch: ${{ github.base_ref }}
+
   # Build a matrix of the SDK subdirectories to pack. On a pull request only the
   # SDKs whose files changed are built; shared CI/config changes rebuild all.
   discover:
+    needs: guard
     runs-on: ubuntu-latest
     outputs:
       dirs: ${{ steps.set.outputs.dirs }}
