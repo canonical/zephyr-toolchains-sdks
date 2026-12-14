@@ -84,8 +84,9 @@ Every SDK on a branch shares one `version:`: the upstream `sdk-ng` version. On a
 Canonical branch it is the upstream version the PPA package was built from,
 because the build looks the package up with `startswith(version + "-")`.
 
-The [`guard.yml`](.github/workflows/guard.yml) workflow runs in `build.yml` on
-every pull request and in `upload.yml` before any upload. It fails when an
+The [`reusable-guard.yml`](https://github.com/canonical/zephyr-toolchains-sdks/blob/main/.github/workflows/reusable-guard.yml) workflow runs
+in the build workflow on every pull request and in the upload workflow before any
+upload. It fails when an
 upstream branch or `main` mentions `launchpad.net` or `arctic-tern` in an
 `sdkcraft.yaml`, hook or shell script, when a Canonical branch mentions any PPA
 other than its own, and on any other branch name.
@@ -149,19 +150,30 @@ It opens one grouped pull request per branch that bumps every SDK to the matchin
 
 ## Continuous integration
 
+The CI logic lives once, in reusable workflows on `main`. Every branch carries only two thin
+caller workflows that own the triggers and call the reusable ones by path and ref
+(`canonical/zephyr-toolchains-sdks/.github/workflows/<file>@main`):
+
+| On every branch | Calls, on `main` | Runs on |
+| --- | --- | --- |
+| [`build.yml`](.github/workflows/build.yml) | [`reusable-build.yml`](https://github.com/canonical/zephyr-toolchains-sdks/blob/main/.github/workflows/reusable-build.yml) | Pull requests |
+| [`upload.yml`](.github/workflows/upload.yml) | [`reusable-upload.yml`](https://github.com/canonical/zephyr-toolchains-sdks/blob/main/.github/workflows/reusable-upload.yml) | Push, manual run |
+
+[`reusable-guard.yml`](https://github.com/canonical/zephyr-toolchains-sdks/blob/main/.github/workflows/reusable-guard.yml) is called by both.
+
 The workflows in [`.github/workflows`](.github/workflows) discover the SDK
 directories dynamically, so **adding or removing a toolchain requires no
 workflow changes** — the `zephyr-sdk` base SDK is the only directory excluded.
 
-- [`guard.yml`](.github/workflows/guard.yml) — the source guard described
-  above; called by `build.yml` and `upload.yml`.
 - [`build.yml`](.github/workflows/build.yml) — on a pull request against a
   branch listed above, runs the guard, discovers the SDK directories that
   changed and runs `sdkcraft pack` (plus `sdkcraft test`) for each of them as a
   build matrix. Shared changes (CI or `renovate.json`) rebuild every SDK.
 - [`upload.yml`](.github/workflows/upload.yml) — on a push to an upstream
-  (`X.Y.Z`) or Canonical (`YY.MM`) branch (or a manual `workflow_dispatch`),
-  runs the guard, then builds and uploads **every** SDK. It fans out over the
+  (`X.Y.Z`) or Canonical (`YY.MM`) branch that changes a `zephyr-*/` directory
+  (or a manual `workflow_dispatch`), runs the guard, then builds and uploads
+  **every** SDK. A push that touches only CI, the README or `renovate.json`
+  uploads nothing. It fans out over the
   directories and calls the shared
   [`canonical/sdkcraft-actions`](https://github.com/canonical/sdkcraft-actions)
   `upload.yml` reusable workflow with a per-directory `subdirectory` input,
